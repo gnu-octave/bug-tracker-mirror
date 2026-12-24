@@ -65,23 +65,20 @@ function store_bug (db, S, fetched, filedir)
   main = rmfield (S, lists);
   main.fetched = fetched;
 
-  sql = cell (0, 1);
-  for name = [{'search'}, lists, {'bugs'}]
+  ## The index holds no text of its own, so its words are taken out while the
+  ## tables still hold the old text, and put in once they hold the new one
+  sql = {sprintf(["INSERT INTO search (search, rowid, bug, source, text) ", ...
+                  "SELECT 'delete', id, bug, source, text FROM texts ", ...
+                  "WHERE bug = %d"], S.bug)};
+  for name = [lists, {'bugs'}]
     sql{end+1} = sprintf ("DELETE FROM %s WHERE bug = %d", name{1}, S.bug);
   endfor
   sql{end+1} = insert ('bugs', main);
-  sql{end+1} = index (S.bug, 'title', S.title);
   for ii = 1:numel (S.comments)
     sql{end+1} = insert ('comments', S.comments(ii), S.bug);
-    source = sprintf ("comment %d", S.comments(ii).number);
-    sql{end+1} = index (S.bug, source, S.comments(ii).text);
   endfor
   for ii = 1:numel (attachments)
     sql{end+1} = insert ('attachments', attachments(ii), S.bug);
-    if (! isempty (attachments(ii).contents))
-      sql{end+1} = index (S.bug, sprintf ("file %d", attachments(ii).file), ...
-                          attachments(ii).contents);
-    endif
   endfor
   for ii = 1:numel (S.history)
     row = S.history(ii);
@@ -91,6 +88,9 @@ function store_bug (db, S, fetched, filedir)
   for ii = 1:numel (S.dependencies)
     sql{end+1} = insert ('dependencies', S.dependencies(ii), S.bug);
   endfor
+  sql{end+1} = sprintf (["INSERT INTO search (rowid, bug, source, text) ", ...
+                         "SELECT id, bug, source, text FROM texts ", ...
+                         "WHERE bug = %d"], S.bug);
 
   execute (db, 'SAVEPOINT store_bug');
   try
@@ -104,11 +104,6 @@ function store_bug (db, S, fetched, filedir)
   end_try_catch
   execute (db, 'RELEASE store_bug');
 
-endfunction
-
-function sql = index (bug, source, text)
-  row = struct ('source', source, 'text', text);
-  sql = insert ('search', row, bug);
 endfunction
 
 function sql = insert (name, row, bug)
@@ -165,6 +160,18 @@ endfunction
 %! store_bug (db, S, '2026-12-24 09:26:09', files);
 %! T = table2struct (fetch (db, 'SELECT title FROM bugs'));
 %! assert_equal (T.title{1}, S.title);
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## A changed report leaves no old words in the index
+%! pkg load sqlite
+%! [db, S, files] = sample ();
+%! store_bug (db, S, '2026-12-24 09:26:09', files);
+%! assert_equal (count (db, "search WHERE search MATCH 'possible'"), 1);
+%! S.comments(1).text = 'aardvark';
+%! store_bug (db, S, '2026-12-25 09:26:09', files);
+%! assert_equal (count (db, "search WHERE search MATCH 'possible'"), 0);
+%! assert_equal (count (db, "search WHERE search MATCH 'aardvark'"), 1);
+%! execute (db, ["INSERT INTO search (search, rank) ", ...
+%!               "VALUES ('integrity-check', 1)"]);
 
 %!error <store_bug: invalid number of input arguments.> store_bug (1)
 %!error <store_bug: file #5 is missing.> ...

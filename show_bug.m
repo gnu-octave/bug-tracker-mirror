@@ -75,8 +75,9 @@ function txt = show_bug (db, bug)
     out{end+1} = txt(2:end);
   endfor
 
-  A = query (db, sprintf (["SELECT file, name, uploader, type, bytes FROM ", ...
-                           "attachments WHERE bug = %d ORDER BY file"], bug));
+  A = query (db, sprintf (["SELECT file, name, uploader, type, bytes, ", ...
+                           "description FROM attachments WHERE bug = %d ", ...
+                           "ORDER BY file"], bug));
   if (! isempty (A))
     out{end+1} = sprintf ("\nAttached files");
   endif
@@ -84,6 +85,9 @@ function txt = show_bug (db, bug)
     out{end+1} = sprintf ("    file #%d: %s, %d bytes, %s, added by %s", ...
                           A(ii).file, A(ii).name, A(ii).bytes, A(ii).type, ...
                           A(ii).uploader);
+    if (! isempty (A(ii).description))
+      out{end+1} = ["        ", A(ii).description];
+    endif
   endfor
 
   D = query (db, sprintf (["SELECT depends_on FROM dependencies ", ...

@@ -48,7 +48,7 @@ function S = parse_bug (html)
   endif
 
   ## Number and title
-  tok = need (html, ['<h1 class=''priore''><i><a href="\?\d+">bug #(\d+)', ...
+  tok = need (html, ['<h1 class=''prior\w+''><i><a href="\?\d+">bug #(\d+)', ...
                      '</a></i>: (.*?)</h1>'], 'title');
   S.bug = str2double (tok{1});
   S.title = plain (tok{2});
@@ -95,7 +95,10 @@ function S = parse_bug (html)
     c.date = isotime (tok{ii}{2});
     [c.author_name, c.author_login] = person (tok{ii}{4});
     role = regexp (tok{ii}{4}, '<img\s+alt="([^"]+)"', 'tokens', 'once');
-    c.role = plain ([role{:}]);
+    c.role = '';
+    if (! isempty (role))
+      c.role = plain (role{1});
+    endif
     c.html = strtrim (tok{ii}{3});
     c.text = plain (tok{ii}{3});
     comments(ii) = c;
@@ -109,13 +112,14 @@ function S = parse_bug (html)
   ## Attached files
   tok = regexp (html, ['<!-- file --><a href="[^"]*file_id=(\d+)">', ...
                        'file #\d+:(.*?)</a> added by (.*?)', ...
-                       '<span class="smaller">\([^<]* - ([^<]*?)\)</span>'], ...
+                       '<span class="smaller">\([^<]*? - ([^<]*?)', ...
+                       '(?: - ([^<]*))?\)</span>'], ...
                 'tokens');
   if (numel (tok) != numel (strfind (html, '<!-- file -->')))
     error ("parse_bug: an attached file could not be read.");
   endif
   attachments = struct ('file', {}, 'comment', {}, 'name', {}, ...
-                        'uploader', {}, 'type', {});
+                        'uploader', {}, 'type', {}, 'description', {});
   for ii = 1:numel (tok)
     a.file = str2double (tok{ii}{1});
     a.comment = [];
@@ -129,6 +133,10 @@ function S = parse_bug (html)
     a.name = plain (tok{ii}{2});
     a.uploader = plain (tok{ii}{3});
     a.type = plain (tok{ii}{4});
+    a.description = '';
+    if (numel (tok{ii}) > 4)
+      a.description = plain (tok{ii}{5});
+    endif
     attachments(ii) = a;
   endfor
   S.attachments = attachments;
@@ -155,11 +163,21 @@ function S = parse_bug (html)
   endif
   S.history = history;
 
-  ## Dependencies.  How a page lists them has not been seen yet.
-  if (isempty (strfind (html, 'This item does not depend on any other items')))
-    error ("parse_bug: reading dependencies is not implemented.");
-  endif
+  ## Dependencies.  The reports that depend on this one are not kept, since each
+  ## of them lists this one itself.
   S.dependencies = struct ('depends_on', {});
+  if (isempty (strfind (html, 'This item does not depend on any other items')))
+    part = need (html, ['Depends on the following items</div>', ...
+                        '<!-- end boxtitle -->(.*?)</div><!-- end box -->'], ...
+                 'dependencies');
+    tok = regexp (part{1}, '<a href="/bugs/\?(\d+)"', 'tokens');
+    if (isempty (tok) || numel (tok) != numel (strfind (part{1}, '<a ')))
+      error ("parse_bug: a dependency could not be read.");
+    endif
+    for ii = 1:numel (tok)
+      S.dependencies(ii).depends_on = str2double (tok{ii}{1});
+    endfor
+  endif
 
 endfunction
 
@@ -263,7 +281,12 @@ endfunction
 %! assert_equal (S.attachments, ...
 %!               struct ('file', 59382, 'comment', 1, ...
 %!                       'name', 'classdef_logical.patch', ...
-%!                       'uploader', 'pr0m1th3as', 'type', 'text/x-patch'));
+%!                       'uploader', 'pr0m1th3as', 'type', 'text/x-patch', ...
+%!                       'description', ''));
+%!test
+%! S = parse_bug (strrep (page (), 'text/x-patch)', 'text/x-patch - A - (b))'));
+%! assert_equal (S.attachments.type, 'text/x-patch');
+%! assert_equal (S.attachments.description, 'A - (b)');
 %!test
 %! S = parse_bug (page ());
 %! assert_equal (numel (S.history), 4);
@@ -273,6 +296,28 @@ endfunction
 %!                       'new_value', 'Patch Submitted'));
 %!test
 %! assert_equal (size (parse_bug (page ()).dependencies), [0, 0]);
+%!test
+%! list = ['<div class="box">', ...
+%!         '<div class=''boxtitle''>Depends on the following items</div>', ...
+%!         '<!-- end boxtitle --><div class=''prioreclosed''>', ...
+%!         '<a href="/bugs/?44823" class=''block''>One</a></div>', ...
+%!         '<div class=''priore''><a href="/bugs/?62790">Two</a></div>', ...
+%!         '</div><!-- end box -->'];
+%! S = parse_bug (strrep (page (), ['<p>This item does not depend on any ', ...
+%!                                  'other items.</p>'], list));
+%! assert_equal ([S.dependencies.depends_on], [44823, 62790]);
+%!test
+%! html = strrep (page (), 'class=''priore''', 'class=''priorbclosed''');
+%! S = parse_bug (html);
+%! assert_equal (S.bug, 69085);
+%!test
+%! name = ['<a href="/users/pr0m1th3as">Andreas Bertsatos ', ...
+%!         '&lt;pr0m1th3as&gt;</a>'];
+%! html = strrep (page (), name, 'Anonymous');
+%! S = parse_bug (strrep (html, 'alt="Group Member"', 'alt=""'));
+%! assert_equal (S.comments(1).author_name, 'Anonymous');
+%! assert_equal (S.comments(1).author_login, '');
+%! assert_equal (S.comments(1).role, '');
 
 %!error <parse_bug: invalid number of input arguments.> parse_bug ()
 %!error <parse_bug: HTML must be a character vector.> parse_bug (1)
@@ -292,7 +337,7 @@ endfunction
 %! parse_bug (strrep (page (), '<td class="smaller" align="left">', ''))
 %!error <parse_bug: the history is incomplete.> ...
 %! parse_bug (strrep (page (), 'Follow 4', 'Follow 5'))
-%!error <parse_bug: reading dependencies is not implemented.> ...
+%!error <parse_bug: dependencies not found.> ...
 %! parse_bug (strrep (page (), 'does not depend', 'depends'))
 %!error <parse_bug: a time could not be read.> ...
 %! parse_bug (strrep (page (), 'PM UTC', ''))

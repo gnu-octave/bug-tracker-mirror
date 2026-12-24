@@ -38,16 +38,17 @@ CREATE TABLE comments (
 );
 
 CREATE TABLE attachments (
-  file     INTEGER PRIMARY KEY,     -- Savannah's file number
-  bug      INTEGER NOT NULL REFERENCES bugs (bug),
-  comment  INTEGER,                 -- the comment that brought it, if known
-  name     TEXT NOT NULL,
-  uploader TEXT,
-  type     TEXT,
-  bytes    INTEGER,                 -- exact size of the file
-  sha256   TEXT,
-  contents TEXT,                    -- of text files; NULL for any other
-  archive  TEXT                     -- the archive that holds the file
+  file        INTEGER PRIMARY KEY,  -- Savannah's file number
+  bug         INTEGER NOT NULL REFERENCES bugs (bug),
+  comment     INTEGER,              -- the comment that brought it, if known
+  name        TEXT NOT NULL,
+  uploader    TEXT,
+  type        TEXT,
+  description TEXT,                 -- written by the uploader, often empty
+  bytes       INTEGER,              -- exact size of the file
+  sha256      TEXT,
+  contents    TEXT,                 -- of text files; NULL for any other
+  archive     TEXT                  -- the archive that holds the file
 );
 
 CREATE TABLE history (
@@ -67,9 +68,28 @@ CREATE TABLE dependencies (
   PRIMARY KEY (bug, depends_on)
 );
 
--- The full-text index: one row per title, comment and text attachment.
+CREATE INDEX attachments_bug ON attachments (bug);
+
+-- Everything that can be searched: one row per title, comment and text
+-- attachment.  The indexes let the full-text index find a row by its id.
+CREATE VIEW texts (id, bug, source, text) AS
+  SELECT bug * 100000 + 99999, bug, 'title', title FROM bugs
+  UNION ALL
+  SELECT bug * 100000 + number, bug, 'comment ' || number, text FROM comments
+  UNION ALL
+  SELECT -file, bug, 'file ' || file, contents FROM attachments
+    WHERE contents IS NOT NULL;
+
+CREATE INDEX bugs_id ON bugs (bug * 100000 + 99999);
+CREATE INDEX comments_id ON comments (bug * 100000 + number);
+CREATE INDEX attachments_id ON attachments (-file);
+
+-- The full-text index.  It holds the words only and reads the text itself from
+-- the view above, so whoever changes the tables must update it too.
 CREATE VIRTUAL TABLE search USING fts5 (
   bug UNINDEXED,
-  source UNINDEXED,                 -- title, comment N or file N
-  text
+  source UNINDEXED,
+  text,
+  content = 'texts',
+  content_rowid = 'id'
 );
