@@ -1,0 +1,35 @@
+name: Trial fetch
+
+# Finds out whether Savannah and the GNU mail archive answer GitHub's runners.
+# Started by hand only.  It makes three requests, ten seconds apart, and
+# changes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Fetch one page of each kind
+        run: bash .github/scripts/trial.sh out
+
+      # Also kept when a check fails, since an unexpected page is what we would
+      # need to read.
+      - name: Keep what came back
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial-pages
+          path: out
+          retention-days: 7
