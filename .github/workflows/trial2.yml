@@ -1,0 +1,34 @@
+name: Second trial fetch
+
+# Fetches 20 random bug reports with their attached files, to test the parser
+# on reports of every age.  Started by hand only; it changes nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Fetch 20 random bug reports
+        run: bash .github/scripts/trial2.sh out
+
+      # Also kept when a check fails, since an unexpected page is what we would
+      # need to read.
+      - name: Keep what came back
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial2-pages
+          path: out
+          retention-days: 7

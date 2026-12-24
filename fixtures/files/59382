@@ -1,0 +1,293 @@
+# HG changeset patch
+# User Andreas Bertsatos <abertsatos@biol.uoa.gr>
+# Date 1797622950 -7200
+#      Fri Dec 18 21:42:30 2026 +0200
+# Node ID 65875b5a47bae72bc9b05c728be1fd72bbcfd92d
+# Parent  3e153781f7819b6999ffd5c4842b4d836e025938
+Convert classdef objects to logical in conditions, && and || (bug #69085).
+
+A classdef object used as a condition in `if`, `while` or `until`, or as an
+operand of `&&` or `||`, counted as false unless its class derives from a
+built-in class.  The `logical` method of the class was not called and no error
+was raised, so code for such objects silently took the wrong branch.  As in
+Matlab R2024a, the `logical` method, which may be inherited, is now called once
+with the whole object.  Without one, an object whose class derives from a
+built-in class still counts by its value.  It is an error if the class has
+neither, if the method cannot be accessed, or if it returns anything but a
+logical value.
+
+An error raised by the method itself is reported as it is, where Matlab replaces
+it by a general message.  An array counts as true when it is not empty and all
+its elements are true, as for any other array, where Matlab does not accept one
+as an operand of `&&` or `||`.
+
+* ov-classdef.cc (octave_classdef::is_true): Call the `logical` method of the
+class, and raise an error for an object that has no logical value.
+
+* oop.txi (Methods): Document objects as conditions.
+
+* NEWS.12.md: Announce the change.
+
+* classdef.tst, classdef-enum.tst: Add tests.
+
+* test/classdef/class_logical_private.m, test/classdef/class_logical_result.m,
+test/classdef/class_logical_result_sub.m, test/classdef-enum/IntLogical.m: New
+files.
+
+* test/classdef/module.mk, test/classdef-enum/module.mk: Add new files to build
+system.
+
+diff -r 3e153781f781 -r 65875b5a47ba doc/interpreter/oop.txi
+--- a/doc/interpreter/oop.txi	Fri Dec 18 09:25:42 2026 +0100
++++ b/doc/interpreter/oop.txi	Fri Dec 18 21:42:30 2026 +0200
+@@ -1002,6 +1002,12 @@
+ @code{disp} function in the example above to tell Octave how objects of
+ @code{some_class} should be displayed (@pxref{Class Methods}).
+ 
++An object used as a condition, in @code{if}, @code{while}, or @code{until}, or
++as an operand of @code{&&} or @code{||}, is converted by the @code{logical}
++method of its class, which must return a logical value.  It is an error if the
++class has no such method, unless it derives from a built-in class
++(@pxref{Enumerations}).
++
+ In general, the first argument in a method definition is always the object that
+ it is called from.  Class methods can either be called by passing the object as
+ the first argument to that method or by calling the object followed by a dot
+diff -r 3e153781f781 -r 65875b5a47ba etc/NEWS.12.md
+--- a/etc/NEWS.12.md	Fri Dec 18 09:25:42 2026 +0100
++++ b/etc/NEWS.12.md	Fri Dec 18 21:42:30 2026 +0200
+@@ -161,6 +161,12 @@
+   the members of an enumeration class derived from a built-in class, and reject
+   any other object.
+ 
++* A `classdef` object used as a condition in `if`, `while`, or `until`, or as
++  an operand of `&&` or `||`, is now converted by the `logical` method of its
++  class, as in Matlab.  Previously, the method was not called and the object
++  always counted as false.  An object whose class has no `logical` method and
++  does not derive from a built-in class is now an error.
++
+ * A `classdef` subclass can no longer declare a property that a superclass
+   already declares, except to implement an abstract property, or when the
+   superclass property is private (its `GetAccess` private and its `SetAccess`
+diff -r 3e153781f781 -r 65875b5a47ba liboctinterp/octave-value/ov-classdef.cc
+--- a/liboctinterp/octave-value/ov-classdef.cc	Fri Dec 18 09:25:42 2026 +0100
++++ b/liboctinterp/octave-value/ov-classdef.cc	Fri Dec 18 21:42:30 2026 +0200
+@@ -1713,12 +1713,35 @@
+   return btyp_unknown;
+ }
+ 
++//! The truth value of an object, as in Matlab: what the logical method of its
++//! class returns for it, or without one the value of an object whose class
++//! derives from a built-in class.  It is an error for any other object.
+ bool
+ octave_classdef::is_true () const
+ {
+-  octave_value val = builtin_value ();
+-
+-  return val.is_defined () ? val.is_true () : octave_base_value::is_true ();
++  octave::cdef_method meth = m_object.get_class ().find_method ("logical");
++
++  if (meth.ok ())
++    {
++      if (meth.check_access ())
++        {
++          octave_value_list retval
++            = meth.execute (ovl (octave::to_ov (m_object)), 1, true, "logical");
++
++          if (retval.length () > 0 && retval(0).islogical ()
++              && ! retval(0).isobject ())
++            return retval(0).is_true ();
++        }
++    }
++  else
++    {
++      octave_value val = builtin_value ();
++
++      if (val.is_defined ())
++        return val.is_true ();
++    }
++
++  err_invalid_conversion (class_name () + " object", "logical value");
+ }
+ 
+ octave_value
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef-enum/IntLogical.m
+--- /dev/null	Thu Jan 01 00:00:00 1970 +0000
++++ b/test/classdef-enum/IntLogical.m	Fri Dec 18 21:42:30 2026 +0200
+@@ -0,0 +1,11 @@
++classdef IntLogical < int32
++  enumeration
++    Zero (0)
++    One (1)
++  endenumeration
++  methods
++    function r = logical (obj)
++      r = (int32 (obj) == 0);
++    endfunction
++  endmethods
++endclassdef
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef-enum/classdef-enum.tst
+--- a/test/classdef-enum/classdef-enum.tst	Fri Dec 18 09:25:42 2026 +0100
++++ b/test/classdef-enum/classdef-enum.tst	Fri Dec 18 21:42:30 2026 +0200
+@@ -1438,6 +1438,12 @@
+ %! x = 1:Color.Red;
+ %!assert (IntColon.A:IntColon.B, "own colon")
+ 
++## The logical method of the class comes before the value of the member
++%!assert <*69085> (IntLogical.Zero && true, true)
++%!assert <*69085> (IntLogical.One && true, false)
++%!error <invalid conversion from Color object to logical value>
++%! Color.Red && true;
++
+ ## The bit functions work on the values, as the methods of the built-in class
+ ## do in Matlab.
+ %!assert (bitand (Level.High, 2), int32 (2))
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef-enum/module.mk
+--- a/test/classdef-enum/module.mk	Fri Dec 18 09:25:42 2026 +0100
++++ b/test/classdef-enum/module.mk	Fri Dec 18 21:42:30 2026 +0200
+@@ -38,6 +38,7 @@
+   %reldir%/IntCtorOtherVar.m \
+   %reldir%/IntCtorTwice.m \
+   %reldir%/IntHandle.m \
++  %reldir%/IntLogical.m \
+   %reldir%/IntMixin.m \
+   %reldir%/IntNotEnum.m \
+   %reldir%/IntNoValue.m \
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef/class_logical_private.m
+--- /dev/null	Thu Jan 01 00:00:00 1970 +0000
++++ b/test/classdef/class_logical_private.m	Fri Dec 18 21:42:30 2026 +0200
+@@ -0,0 +1,7 @@
++classdef class_logical_private
++  methods (Access = private)
++    function r = logical (obj)
++      r = true;
++    endfunction
++  endmethods
++endclassdef
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef/class_logical_result.m
+--- /dev/null	Thu Jan 01 00:00:00 1970 +0000
++++ b/test/classdef/class_logical_result.m	Fri Dec 18 21:42:30 2026 +0200
+@@ -0,0 +1,13 @@
++classdef class_logical_result
++  properties
++    val = true;
++  endproperties
++  methods
++    function obj = class_logical_result (val)
++      obj.val = val;
++    endfunction
++    function r = logical (obj)
++      r = [obj.val];
++    endfunction
++  endmethods
++endclassdef
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef/class_logical_result_sub.m
+--- /dev/null	Thu Jan 01 00:00:00 1970 +0000
++++ b/test/classdef/class_logical_result_sub.m	Fri Dec 18 21:42:30 2026 +0200
+@@ -0,0 +1,7 @@
++classdef class_logical_result_sub < class_logical_result
++  methods
++    function obj = class_logical_result_sub (val)
++      obj@class_logical_result (val);
++    endfunction
++  endmethods
++endclassdef
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef/classdef.tst
+--- a/test/classdef/classdef.tst	Fri Dec 18 09:25:42 2026 +0100
++++ b/test/classdef/classdef.tst	Fri Dec 18 21:42:30 2026 +0200
+@@ -3650,3 +3650,82 @@
+ %!error <invalid function handle, unable to find function for @no_such_namespace_bug62001.ls>
+ %! f = str2func ("no_such_namespace_bug62001.ls");
+ %! f ();
++
++## An object as a condition or an operand of && and || is converted by the
++## logical method of its class, its own or inherited
++%!function r = __if_branch__ (obj)
++%!  if (obj)
++%!    r = "true";
++%!  else
++%!    r = "false";
++%!  endif
++%!endfunction
++%!assert <*69085> (__if_branch__ (class_logical_result (true)), "true")
++%!assert <*69085> (__if_branch__ (class_logical_result (false)), "false")
++%!assert <*69085> (__if_branch__ (class_logical_result_sub (true)), "true")
++%!test <*69085>
++%! obj = class_logical_result (true);
++%! n = 0;
++%! while (obj)
++%!   n += 1;
++%!   obj.val = (n < 3);
++%! endwhile
++%! assert (n, 3);
++%!test <*69085>
++%! obj = class_logical_result (false);
++%! n = 0;
++%! do
++%!   n += 1;
++%!   obj.val = (n == 3);
++%!   if (n > 3)
++%!     break;
++%!   endif
++%! until (obj)
++%! assert (n, 3);
++%!assert <*69085> (class_logical_result (true) && true, true)
++%!assert <*69085> (true && class_logical_result (true), true)
++%!assert <*69085> (class_logical_result (false) && true, false)
++%!assert <*69085> (class_logical_result (true) || false, true)
++%!assert <*69085> (false || class_logical_result (false), false)
++
++## An array counts as true when it is not empty and all its elements are true
++%!assert <*69085> (__if_branch__ (class_logical_result ([true, true])), "true")
++%!assert <*69085> (__if_branch__ (class_logical_result ([true, false])), "false")
++%!assert <*69085> (__if_branch__ (class_logical_result (logical ([]))), "false")
++%!test <*69085>
++%! a = class_logical_result (true);
++%! b = class_logical_result (false);
++%! assert (__if_branch__ ([a, a]), "true");
++%! assert (__if_branch__ ([a, b]), "false");
++%! assert ([a, a] && true, true);
++
++## An operand that does not decide the result is not converted
++%!assert <*69085> (false && class_display_plain (), false)
++%!assert <*69085> (true || class_display_plain (), true)
++
++## No logical method, one that cannot be accessed, or a result of another class
++## (bug #69085)
++%!error <invalid conversion from class_display_plain object to logical value>
++%! __if_branch__ (class_display_plain ());
++%!error <invalid conversion from class_display_plain object to logical value>
++%! while (class_display_plain ())
++%!   break;
++%! endwhile
++%!error <invalid conversion from class_display_plain object to logical value>
++%! class_display_plain () && true;
++%!error <invalid conversion from class_display_plain object to logical value>
++%! false || class_display_plain ();
++%!error <invalid conversion from containers.Map object to logical value>
++%! __if_branch__ (containers.Map ());
++%!error <invalid conversion from class_logical_private object to logical value>
++%! __if_branch__ (class_logical_private ());
++%!error <invalid conversion from class_logical_result object to logical value>
++%! __if_branch__ (class_logical_result (5));
++%!error <invalid conversion from class_logical_result object to logical value>
++%! __if_branch__ (class_logical_result (class_logical_result (true)));
++
++## An error in the logical method is reported as it is (bug #69085)
++%!error <vertical dimensions mismatch|horizontal dimensions mismatch>
++%! a = class_logical_result (true);
++%! b = class_logical_result ([true; true]);
++%! __if_branch__ ([a, b]);
+diff -r 3e153781f781 -r 65875b5a47ba test/classdef/module.mk
+--- a/test/classdef/module.mk	Fri Dec 18 09:25:42 2026 +0100
++++ b/test/classdef/module.mk	Fri Dec 18 21:42:30 2026 +0200
+@@ -145,6 +145,9 @@
+   %reldir%/class_empty_vprop.m \
+   %reldir%/class_immutable_property_sub.m \
+   %reldir%/class_immutable_property_super.m \
++  %reldir%/class_logical_private.m \
++  %reldir%/class_logical_result.m \
++  %reldir%/class_logical_result_sub.m \
+   %reldir%/class_methods_abstract.m \
+   %reldir%/class_methods_ctor_hidden.m \
+   %reldir%/class_methods_ctor_private.m \
