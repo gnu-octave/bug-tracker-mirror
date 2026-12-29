@@ -4,3 +4,7 @@
 #   file NUMBER REASON
 #
 # They are not fetched again.  Take a line out to try once more.
+bug 65252 Permission Denied to visitors, as for spam
+bug 66698 Permission Denied to visitors, as for spam
+bug 67395 Permission Denied to visitors, as for spam
+bug 67970 flagged as spam
