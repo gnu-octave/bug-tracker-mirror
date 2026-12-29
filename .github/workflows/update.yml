@@ -1,0 +1,164 @@
+name: Update
+
+# Fetches the bug reports that changed and publishes the database again.
+#
+# "build" reads what strangers wrote, so it may only read this repository, and
+# Octave runs there without network.  "publish" may write, and opens no report.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release that holds the data'
+        default: data
+      create:
+        description: 'Start a new release, with an empty database'
+        type: boolean
+        default: false
+      limit:
+        description: 'Fetch only this many reports, spread over all'
+        default: ''
+      minutes:
+        description: 'Stop fetching reports after so many minutes'
+        default: '270'
+
+permissions: {}
+
+concurrency:
+  group: update
+
+env:
+  GH_REPO: ${{ github.repository }}
+  RELEASE: ${{ inputs.release || 'data' }}
+  CREATE: ${{ inputs.create || false }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the Octave image
+        run: docker build --tag octave - < .github/scripts/Dockerfile
+
+      # A new release starts from the first month of the mail archive, 2010-04
+      - name: Get the newest database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir run
+          if [ "$CREATE" = true ]
+          then
+            if gh release view "$RELEASE" > /dev/null 2>&1
+            then
+              echo "::error::The release $RELEASE exists already."
+              exit 1
+            fi
+            echo 2010-05-01 > run/day
+          else
+            bash .github/scripts/publish.sh get "$RELEASE" run
+          fi
+
+      # From the month before the newest database, so that no mail is missed
+      - name: Fetch the index of the mail archive
+        run: |
+          from="$(date -u -d "$(cut -c 1-7 run/day)-01 -1 month" +%Y-%m)"
+          bash .github/scripts/fetch.sh months "$from" run
+
+      - name: Decide what to fetch
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: bash .github/scripts/octave.sh plan.m
+
+      # The run goes on with what arrived, and fails at the very end
+      - name: Fetch the reports
+        env:
+          FETCH_MINUTES: ${{ inputs.minutes || '270' }}
+        run: |
+          bash .github/scripts/fetch.sh reports run/bugs.txt run/held.txt run \
+            || echo "- Some requests failed." >> run/trouble
+
+      - name: Store the reports
+        run: bash .github/scripts/octave.sh store.m
+
+      - name: Complete the archives
+        if: ${{ env.CREATE != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish.sh complete "$RELEASE" run
+
+      - name: Check
+        run: bash .github/scripts/octave.sh check.m
+
+      - name: Pack
+        run: |
+          bash .github/scripts/publish.sh pack run
+          touch run/trouble
+          cp run/trouble run/out/trouble
+
+      - name: Hand over to the next job
+        uses: actions/upload-artifact@v7
+        with:
+          name: out
+          path: run/out
+          compression-level: 0
+          retention-days: 1
+
+      # Pages that did not arrive whole or were refused, to be read
+      - name: Keep what failed
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed
+          path: |
+            run/failed
+            run/bugs
+            run/fetched.tsv
+            run/failed.tsv
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Take over from the job before
+        uses: actions/download-artifact@v8
+        with:
+          name: out
+          path: run/out
+
+      # Fails if the release exists already
+      - name: Start the release
+        if: ${{ env.CREATE == 'true' }}
+        run: |
+          gh release create "$RELEASE" --latest=false --title "$RELEASE" \
+            --notes "The mirror of the bug tracker.  Take the newest database."
+
+      - name: Publish
+        run: bash .github/scripts/publish.sh put "$RELEASE" run
+
+      - name: Fail if anything went wrong
+        run: |
+          if [ -s run/out/trouble ]
+          then
+            tee -a "$GITHUB_STEP_SUMMARY" < run/out/trouble
+            echo "::error::Published, but not everything went well."
+            exit 1
+          fi
