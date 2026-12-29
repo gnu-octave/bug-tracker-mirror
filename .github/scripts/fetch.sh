@@ -26,8 +26,10 @@
 ##
 ## "reports" reads bug numbers from the file BUGS, one per line, and saves each
 ## report as OUTDIR/bugs/NUMBER.html and its attached files, apart from those
-## numbered in the file HELD, as OUTDIR/files/NUMBER.  A file is never saved
-## under its name, which comes from whoever uploaded it.  It stops at the third
+## numbered in the file HELD, as OUTDIR/files/NUMBER.  A page is saved as it
+## came, but for a <base> element after <head>, with which a browser finds its
+## styles and images when it is opened from disk.  A file is never saved under
+## its name, which comes from whoever uploaded it.  It stops at the third
 ## failure in a row, or when FETCH_MINUTES have passed, and exits 1 if anything
 ## failed.  Status 404 does not count towards the three, since the server that
 ## sends it is answering.
@@ -175,6 +177,7 @@ fetch_reports ()
       continue
     fi
     bugs=$((bugs + 1))
+    LC_ALL=C sed -i "0,/<head>/s||<head><base href=\"$savannah/\">|" "$page"
 
     while IFS= read -r -u 4 link
     do

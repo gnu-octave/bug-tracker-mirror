@@ -92,11 +92,13 @@ CREATE INDEX comments_id ON comments (bug * 100000 + number);
 CREATE INDEX attachments_id ON attachments (-file);
 
 -- The full-text index.  It holds the words only and reads the text itself from
--- the view above, so whoever changes the tables must update it too.
+-- the view above, so whoever changes the tables must update it too.  Words are
+-- indexed by their English stem: "crash" finds "crashes" and "crashed" as well.
 CREATE VIRTUAL TABLE search USING fts5 (
   bug UNINDEXED,
   source UNINDEXED,
   text,
   content = 'texts',
-  content_rowid = 'id'
+  content_rowid = 'id',
+  tokenize = 'porter unicode61'
 );

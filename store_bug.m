@@ -173,6 +173,13 @@ endfunction
 %! execute (db, ["INSERT INTO search (search, rank) ", ...
 %!               "VALUES ('integrity-check', 1)"]);
 %!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## A word is found by its stem
+%! pkg load sqlite
+%! [db, S, files] = sample ();
+%! S.comments(1).text = 'This line crashes Octave';
+%! store_bug (db, S, '2026-12-24 09:26:09', files);
+%! assert_equal (count (db, "search WHERE search MATCH 'crash'"), 1);
+%!testif ; ! isempty (pkg ("list", "sqlite"))
 %! ## An attached file that is held already need not be there
 %! pkg load sqlite
 %! [db, S, files] = sample ();
