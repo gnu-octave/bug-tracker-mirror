@@ -113,7 +113,7 @@ function S = parse_bug (html)
   tok = regexp (html, ['<!-- file --><a href="[^"]*file_id=(\d+)">', ...
                        'file #\d+:(.*?)</a> added by (.*?)', ...
                        '<span class="smaller">\([^<]*? - ([^<]*?)', ...
-                       '(?: - ([^<]*))?\)</span>'], ...
+                       '(?: - (.*?))?\)</span>'], ...
                 'tokens');
   if (numel (tok) != numel (strfind (html, '<!-- file -->')))
     error ("parse_bug: an attached file could not be read.");
@@ -287,6 +287,13 @@ endfunction
 %! S = parse_bug (strrep (page (), 'text/x-patch)', 'text/x-patch - A - (b))'));
 %! assert_equal (S.attachments.type, 'text/x-patch');
 %! assert_equal (S.attachments.description, 'A - (b)');
+%!test
+%! ## Savannah turns "comment #9" in a description into a link
+%! link = '<i><a href="#comment9">comment&nbsp;#9</a></i>';
+%! S = parse_bug (strrep (page (), 'text/x-patch)', ...
+%!                        ['text/x-patch - patch of ', link, ')']));
+%! assert_equal (S.attachments.type, 'text/x-patch');
+%! assert_equal (S.attachments.description, 'patch of comment #9');
 %!test
 %! S = parse_bug (page ());
 %! assert_equal (numel (S.history), 4);
