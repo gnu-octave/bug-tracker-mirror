@@ -6,6 +6,8 @@ name: Update
 # Octave runs there without network.  "publish" may write, and opens no report.
 
 on:
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
       release:
@@ -130,6 +132,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -153,6 +156,13 @@ jobs:
 
       - name: Publish
         run: bash .github/scripts/publish.sh put "$RELEASE" run
+
+      # GitHub stops the schedule of a repository without activity for 60 days
+      - name: Keep the schedule enabled
+        if: always()
+        run: |
+          gh api --method PUT --silent \
+            "repos/$GH_REPO/actions/workflows/update.yml/enable"
 
       - name: Fail if anything went wrong
         run: |
