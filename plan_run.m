@@ -16,23 +16,25 @@
 ## this program; if not, see <http://www.gnu.org/licenses/>.
 
 ## -*- texinfo -*-
-## @deftypefn {bug-tracker-mirror} {[@var{bugs}, @var{held}, @var{newest}] =} plan_run (@var{db}, @var{pages}, @var{skipped}, @var{now})
+## @deftypefn {bug-tracker-mirror} {[@var{bugs}, @var{held}, @var{newest}] =} plan_run (@var{db}, @var{pages}, @var{early}, @var{skipped}, @var{now})
 ##
 ## Decide which bug reports to fetch.
 ##
-## @code{@var{bugs} = plan_run (@var{db}, @var{pages}, @var{skipped},
-## @var{now})} brings the table @code{pending} up to date through the open
-## connection @var{db} and returns the bug numbers in it, newest first.
+## @code{@var{bugs} = plan_run (@var{db}, @var{pages}, @var{early},
+## @var{skipped}, @var{now})} brings the table @code{pending} up to date through
+## the open connection @var{db} and returns the bug numbers in it, newest first.
 ## @var{pages} is a cell array of character vectors with the index pages of the
-## mail archive.  @var{skipped} is the text of @file{skipped.txt}, and @var{now}
-## the time in UTC, as @qcode{'YYYY-MM-DD HH:MM:SS'}.
+## mail archive.  @var{early} is the text of @file{early.txt}, @var{skipped}
+## that of @file{skipped.txt}, and @var{now} the time in UTC, as
+## @qcode{'YYYY-MM-DD HH:MM:SS'}.
 ##
 ## A report is added to the table if it is
 ##
 ## @itemize
-## @item named in @var{pages} and not in the database,
-## @item named there on the day before it was last fetched, or later.  The pages
-## give the time of a mail without its time zone, hence the day before, or
+## @item named in @var{pages} or @var{early} and not in the database,
+## @item named in @var{pages} on the day before it was last fetched, or later.
+## The pages give the time of a mail without its time zone, hence the day
+## before, or
 ## @item one of the 50 fetched longest ago, unless 500 are waiting already.
 ## This finds the changes that send no mail.
 ## @end itemize
@@ -47,10 +49,10 @@
 ## @seealso{store_run}
 ## @end deftypefn
 
-function [bugs, held, newest] = plan_run (db, pages, skipped, now)
+function [bugs, held, newest] = plan_run (db, pages, early, skipped, now)
 
   ## Input validation
-  if (nargin != 4)
+  if (nargin != 5)
     error ("plan_run: invalid number of input arguments.");
   endif
   if (! iscellstr (pages))
@@ -81,6 +83,11 @@ function [bugs, held, newest] = plan_run (db, pages, skipped, now)
       values = [num2cell(named(:,1)), days]';
       sql = sprintf (",(%d,'%s')", values{:});
       execute (db, ['INSERT INTO mail VALUES ', sql(2:end)]);
+    endif
+    tok = regexp (early, '^\d+', 'match', 'lineanchors');
+    if (! isempty (tok))
+      sql = sprintf (",(%s,'')", tok{:});
+      execute (db, ['INSERT OR IGNORE INTO mail VALUES ', sql(2:end)]);
     endif
     execute (db, sprintf (["INSERT OR IGNORE INTO pending (bug, since) ", ...
                            "SELECT mail.bug, '%s' FROM mail ", ...
@@ -163,7 +170,7 @@ endfunction
 %! pkg load sqlite
 %! html = page ('December 29, 2026', [69155, 48807], ...
 %!              'December 3, 2026', 69155);
-%! [bugs, held, newest] = plan_run (create_db (':memory:'), {html}, '', ...
+%! [bugs, held, newest] = plan_run (create_db (':memory:'), {html}, '', '', ...
 %!                                  '2026-12-29 03:17:00');
 %! assert_equal (bugs, [69155; 48807]);
 %! assert_equal (held, zeros (0, 1));
@@ -178,7 +185,7 @@ endfunction
 %!   hold_bug (db, bug, '2026-12-01 03:20:00');
 %! endfor
 %! html = page ('December 19, 2026', 10, 'December 18, 2026', 20);
-%! bugs = plan_run (db, {html}, '', '2026-12-29 03:17:00');
+%! bugs = plan_run (db, {html}, '', '', '2026-12-29 03:17:00');
 %! assert_equal (bugs, [150:-1:101, 10]');
 %!testif ; ! isempty (pkg ("list", "sqlite"))
 %! ## No old reports are added while 500 are waiting
@@ -186,7 +193,7 @@ endfunction
 %! db = create_db (':memory:');
 %! hold_bug (db, 10, '2026-12-01 03:20:00');
 %! html = page ('December 19, 2026', 1001:1500);
-%! bugs = plan_run (db, {html}, '', '2026-12-29 03:17:00');
+%! bugs = plan_run (db, {html}, '', '', '2026-12-29 03:17:00');
 %! assert_equal (bugs, (1500:-1:1001)');
 %!testif ; ! isempty (pkg ("list", "sqlite"))
 %! ## A report that waits already keeps its time and its reason
@@ -195,7 +202,7 @@ endfunction
 %! execute (db, ["INSERT INTO pending VALUES ", ...
 %!               "(10, '2026-12-01 03:17:00', 'why')"]);
 %! html = page ('December 19, 2026', 10);
-%! plan_run (db, {html}, '', '2026-12-29 03:17:00');
+%! plan_run (db, {html}, '', '', '2026-12-29 03:17:00');
 %! S = table2struct (fetch (db, 'SELECT * FROM pending'));
 %! assert_equal (S.since{1}, '2026-12-01 03:17:00');
 %! assert_equal (S.reason{1}, 'why');
@@ -206,22 +213,31 @@ endfunction
 %! execute (db, "INSERT INTO attachments (file, bug, name) VALUES (7, 1, 'a')");
 %! html = page ('December 19, 2026', [10, 20]);
 %! skipped = "# bug 20 is fine\nbug 10 private\nfile 5 gone\n";
-%! [bugs, held] = plan_run (db, {html}, skipped, '2026-12-29 03:17:00');
+%! [bugs, held] = plan_run (db, {html}, '', skipped, '2026-12-29 03:17:00');
 %! assert_equal (bugs, 20);
 %! assert_equal (held, [5; 7]);
 %!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## Reports older than the mail archive, one of them held, one in a mail
+%! pkg load sqlite
+%! db = create_db (':memory:');
+%! hold_bug (db, 5, '2026-12-01 03:20:00');
+%! html = page ('December 19, 2026', [7, 1001:1500]);
+%! early = "# from 2009\n5\n6\n7\n";
+%! bugs = plan_run (db, {html}, early, '', '2026-12-29 03:17:00');
+%! assert_equal (bugs, [1500:-1:1001, 7, 6]');
+%!testif ; ! isempty (pkg ("list", "sqlite"))
 %! ## A month without mail
 %! pkg load sqlite
-%! [bugs, ~, newest] = plan_run (create_db (':memory:'), {page()}, '', ...
+%! [bugs, ~, newest] = plan_run (create_db (':memory:'), {page()}, '', '', ...
 %!                               '2026-12-29 03:17:00');
 %! assert_equal (bugs, zeros (0, 1));
 %! assert_equal (newest, '');
 
 %!error <plan_run: invalid number of input arguments.> plan_run (1)
 %!error <plan_run: PAGES must be a cell array of character vectors.> ...
-%! plan_run (1, 'page', '', '')
+%! plan_run (1, 'page', '', '', '')
 %!error <plan_run: not an index page of the mail archive.> ...
-%! plan_run (1, {'<title>Wait</title>'}, '', '')
+%! plan_run (1, {'<title>Wait</title>'}, '', '', '')
 %!error <plan_run: no bug report on an index page of the mail archive.> ...
 %! plan_run (1, {['<title>octave-bug-tracker (date)</title>', ...
-%!                '<a href="msg00001.html">']}, '', '')
+%!                '<a href="msg00001.html">']}, '', '', '')

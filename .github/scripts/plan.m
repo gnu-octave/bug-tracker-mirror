@@ -43,7 +43,8 @@ for page = dir ('run/archive/*.html')'
   pages{end+1} = fileread (fullfile ('run', 'archive', page.name));
 endfor
 today = gmtime (time ());
-[bugs, held, newest] = plan_run (db, pages, fileread ('skipped.txt'), ...
+[bugs, held, newest] = plan_run (db, pages, fileread ('early.txt'), ...
+                                 fileread ('skipped.txt'), ...
                                  strftime ('%Y-%m-%d %H:%M:%S', today));
 
 before = table2struct (fetch (db, 'SELECT count(*) AS n FROM bugs')).n;
