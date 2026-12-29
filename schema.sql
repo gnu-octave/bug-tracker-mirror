@@ -45,7 +45,7 @@ CREATE TABLE attachments (
   uploader    TEXT,
   type        TEXT,
   description TEXT,                 -- written by the uploader, often empty
-  bytes       INTEGER,              -- exact size of the file
+  bytes       INTEGER,              -- exact size; NULL if not mirrored
   sha256      TEXT,
   contents    TEXT,                 -- of text files; NULL for any other
   archive     TEXT                  -- the archive that holds the file
@@ -66,6 +66,13 @@ CREATE TABLE dependencies (
   bug        INTEGER NOT NULL REFERENCES bugs (bug),
   depends_on INTEGER NOT NULL,
   PRIMARY KEY (bug, depends_on)
+);
+
+-- The reports still to be fetched, because they are new or have changed.
+CREATE TABLE pending (
+  bug    INTEGER PRIMARY KEY,
+  since  TEXT NOT NULL,             -- when it was put here
+  reason TEXT                       -- why the last attempt failed, if one did
 );
 
 CREATE INDEX attachments_bug ON attachments (bug);

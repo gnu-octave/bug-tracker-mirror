@@ -16,7 +16,8 @@
 ## this program; if not, see <http://www.gnu.org/licenses/>.
 
 ## -*- texinfo -*-
-## @deftypefn {bug-tracker-mirror} {} store_bug (@var{db}, @var{S}, @var{fetched}, @var{filedir})
+## @deftypefn  {bug-tracker-mirror} {} store_bug (@var{db}, @var{S}, @var{fetched}, @var{filedir})
+## @deftypefnx {bug-tracker-mirror} {} store_bug (@dots{}, @var{skipped})
 ##
 ## Store a bug report in the database, replacing what is held of it.
 ##
@@ -26,26 +27,44 @@
 ## as @qcode{'YYYY-MM-DD HH:MM:SS'}.  Its attached files are read from
 ## @file{@var{filedir}/@var{number}}, where @var{number} is the file's number on
 ## Savannah.  Its name is stored but never used as a path, since it comes from
-## whoever uploaded the file.
+## whoever uploaded the file.  A file that is not there is taken from the
+## database, if that holds it already.
+##
+## @code{store_bug (@dots{}, @var{skipped})} also accepts the files numbered in
+## @var{skipped} when they are neither there nor in the database.  Only what
+## the page says of them is stored.
 ##
 ## The report is stored whole or not at all.
 ##
 ## @seealso{parse_bug, show_bug}
 ## @end deftypefn
 
-function store_bug (db, S, fetched, filedir)
+function store_bug (db, S, fetched, filedir, skipped = [])
 
   ## Input validation
-  if (nargin != 4)
+  if (nargin < 4)
     error ("store_bug: invalid number of input arguments.");
   endif
 
   ## Read every file before touching the database
   attachments = S.attachments;
   for ii = 1:numel (attachments)
-    fid = fopen (fullfile (filedir, sprintf ("%d", attachments(ii).file)), 'r');
+    number = attachments(ii).file;
+    fid = fopen (fullfile (filedir, sprintf ("%d", number)), 'r');
     if (fid < 0)
-      error ("store_bug: file #%d is missing.", attachments(ii).file);
+      held = query (db, sprintf (["SELECT bytes, sha256, contents, ", ...
+                                  "archive FROM attachments ", ...
+                                  "WHERE file = %d"], number));
+      if (isempty (held) && ! any (skipped == number))
+        error ("store_bug: file #%d is missing.", number);
+      endif
+      for name = {'bytes', 'sha256', 'contents', 'archive'}
+        attachments(ii).(name{1}) = [];
+        if (! isempty (held))
+          attachments(ii).(name{1}) = held.(name{1});
+        endif
+      endfor
+      continue;
     endif
     bytes = fread (fid, Inf, '*uint8')';
     fclose (fid);
@@ -56,9 +75,7 @@ function store_bug (db, S, fetched, filedir)
     if (all (bytes))
       attachments(ii).contents = char (bytes);
     endif
-    first = 1000 * floor (S.bug / 1000);
-    attachments(ii).archive = sprintf ("files-%d-%d.tar.gz", first, ...
-                                       first + 999);
+    attachments(ii).archive = [archive_name(S.bug), '.tar.gz'];
   endfor
 
   lists = {'comments', 'attachments', 'history', 'dependencies'};
@@ -115,28 +132,11 @@ function sql = insert (name, row, bug)
                  strjoin (fieldnames (row)', ', '), strjoin (values', ', '));
 endfunction
 
-## The sqlite package cannot bind values, and its sqlwrite does not double
-## the quotes in them.
-function txt = quote (value)
-  if (ischar (value))
-    txt = ['''', strrep(value, '''', ''''''), ''''];
-  elseif (isempty (value))
-    txt = 'NULL';
-  else
-    txt = sprintf ("%d", value);
-  endif
-endfunction
-
 %!function [db, S, files] = sample ()
 %!  folder = fileparts (which ('store_bug'));
 %!  files = fullfile (folder, 'fixtures', 'files');
 %!  S = parse_bug (fileread (fullfile (folder, 'fixtures', 'bug69085.html')));
-%!  db = sqlite (':memory:', 'create');
-%!  sql = fileread (fullfile (folder, 'schema.sql'));
-%!  sql = regexprep (sql, '--[^\n]*', '');
-%!  for cmd = strsplit (strtrim (sql), ';')(1:end-1)
-%!    execute (db, cmd{1});
-%!  endfor
+%!  db = create_db (':memory:');
 %!endfunction
 %!function out = count (db, name)
 %!  T = fetch (db, ['SELECT count(*) AS n FROM ', name]);
@@ -172,8 +172,25 @@ endfunction
 %! assert_equal (count (db, "search WHERE search MATCH 'aardvark'"), 1);
 %! execute (db, ["INSERT INTO search (search, rank) ", ...
 %!               "VALUES ('integrity-check', 1)"]);
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## An attached file that is held already need not be there
+%! pkg load sqlite
+%! [db, S, files] = sample ();
+%! store_bug (db, S, '2026-12-24 09:26:09', files);
+%! sql = 'SELECT bytes, sha256, contents, archive FROM attachments';
+%! before = table2struct (fetch (db, sql));
+%! store_bug (db, S, '2026-12-25 09:26:09', 'nowhere');
+%! assert_equal (table2struct (fetch (db, sql)), before);
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## A skipped file is stored without its contents
+%! pkg load sqlite
+%! [db, S] = sample ();
+%! store_bug (db, S, '2026-12-24 09:26:09', 'nowhere', S.attachments.file);
+%! assert_equal (count (db, 'attachments WHERE bytes IS NULL'), 1);
 
 %!error <store_bug: invalid number of input arguments.> store_bug (1)
-%!error <store_bug: file #5 is missing.> ...
-%! store_bug (1, struct ('attachments', struct ('file', 5, 'name', 'none')), ...
-%!            '', 'nowhere')
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! pkg load sqlite
+%! [db, S] = sample ();
+%! fail ("store_bug (db, S, '', 'nowhere')", ...
+%!       'store_bug: file #59382 is missing.');

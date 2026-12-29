@@ -1,0 +1,6 @@
+# Reports and attached files that can never be stored, one per line:
+#
+#   bug NUMBER REASON
+#   file NUMBER REASON
+#
+# They are not fetched again.  Take a line out to try once more.

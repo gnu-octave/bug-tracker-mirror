@@ -82,8 +82,12 @@ function txt = show_bug (db, bug)
     out{end+1} = sprintf ("\nAttached files");
   endif
   for ii = 1:numel (A)
-    out{end+1} = sprintf ("    file #%d: %s, %d bytes, %s, added by %s", ...
-                          A(ii).file, A(ii).name, A(ii).bytes, A(ii).type, ...
+    bytes = 'not mirrored';
+    if (! isempty (A(ii).bytes))
+      bytes = sprintf ("%d bytes", A(ii).bytes);
+    endif
+    out{end+1} = sprintf ("    file #%d: %s, %s, %s, added by %s", ...
+                          A(ii).file, A(ii).name, bytes, A(ii).type, ...
                           A(ii).uploader);
     if (! isempty (A(ii).description))
       out{end+1} = ["        ", A(ii).description];
@@ -116,40 +120,32 @@ function txt = show_bug (db, bug)
 
 endfunction
 
-## Rows of a query as a structure array
-function S = query (db, sql)
-  T = fetch (db, sql);
-  if (isempty (T))
-    S = [];
-    return;
-  endif
-  S = table2struct (T);
-  if (isscalar (S) && any (structfun (@iscell, S)))
-    names = fieldnames (S);
-    S = cell2struct ([struct2cell(S){:}], names, 2);
-  endif
-endfunction
-
 %!testif ; ! isempty (pkg ("list", "sqlite"))
 %! pkg load sqlite
 %! folder = fileparts (which ('show_bug'));
-%! db = sqlite (':memory:', 'create');
-%! sql = fileread (fullfile (folder, 'schema.sql'));
-%! sql = regexprep (sql, '--[^\n]*', '');
-%! for cmd = strsplit (strtrim (sql), ';')(1:end-1)
-%!   execute (db, cmd{1});
-%! endfor
+%! db = create_db (':memory:');
 %! S = parse_bug (fileread (fullfile (folder, 'fixtures', 'bug69085.html')));
 %! store_bug (db, S, '2026-12-24 09:26:09', ...
 %!            fullfile (folder, 'fixtures', 'files'));
 %! txt = strsplit (show_bug (db, 69085), "\n");
 %! assert_equal (txt{1}, ['bug #69085: classdef objects always count as ', ...
 %!                        'false in if, while, && and ||']);
-%! assert_equal (any (strcmp (txt, ['    file #59382: classdef_logical.patch', ...
-%!               ', 11881 bytes, text/x-patch, added by pr0m1th3as'])), true);
+%! assert_equal (any (strcmp (txt, ['    file #59382: ', ...
+%!               'classdef_logical.patch, 11881 bytes, text/x-patch, ', ...
+%!               'added by pr0m1th3as'])), true);
 %! assert_equal (any (strcmp (txt, '    >> logical (a)')), true);
 %! assert_equal (txt{end-1}, ['    2026-12-18  pr0m1th3as  Attached File: ', ...
 %!                            '- -> Added classdef_logical.patch, #59382']);
 %! fail ('show_bug (db, 1)', 'show_bug: bug #1 is not in the database.');
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! pkg load sqlite
+%! folder = fileparts (which ('show_bug'));
+%! db = create_db (':memory:');
+%! S = parse_bug (fileread (fullfile (folder, 'fixtures', 'bug69085.html')));
+%! store_bug (db, S, '2026-12-24 09:26:09', 'nowhere', 59382);
+%! txt = strsplit (show_bug (db, 69085), "\n");
+%! assert_equal (any (strcmp (txt, ['    file #59382: ', ...
+%!               'classdef_logical.patch, not mirrored, text/x-patch, ', ...
+%!               'added by pr0m1th3as'])), true);
 
 %!error <show_bug: invalid number of input arguments.> show_bug (1)
