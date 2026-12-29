@@ -16,7 +16,7 @@
 ## this program; if not, see <http://www.gnu.org/licenses/>.
 
 ## -*- texinfo -*-
-## @deftypefn {bug-tracker-mirror} {[@var{stored}, @var{failed}] =} store_run (@var{db}, @var{folder}, @var{skipped})
+## @deftypefn {bug-tracker-mirror} {[@var{stored}, @var{failed}, @var{hidden}] =} store_run (@var{db}, @var{folder}, @var{skipped})
 ##
 ## Store the bug reports that were fetched.
 ##
@@ -35,12 +35,16 @@
 ## with the reason.  It includes the reports in @file{@var{folder}/failed.tsv},
 ## which @file{fetch.sh} writes.
 ##
+## @var{hidden} has the numbers of the reports that Savannah hides from
+## visitors, such as one flagged as spam.  They stay in @code{pending} as well,
+## since they may be shown again, but are not in @var{failed}.
+##
 ## The database is compacted at the end.
 ##
 ## @seealso{plan_run, store_bug, check_db}
 ## @end deftypefn
 
-function [stored, failed] = store_run (db, folder, skipped)
+function [stored, failed, hidden] = store_run (db, folder, skipped)
 
   ## Input validation
   if (nargin != 3)
@@ -107,6 +111,11 @@ function [stored, failed] = store_run (db, folder, skipped)
                            "SET reason = excluded.reason"], ...
                           failed(ii), quote (reason)));
   endfor
+
+  hidden = intersect (failed, bad(strcmp (reasons, 'Permission Denied')));
+  hidden = hidden(:);
+  failed = setdiff (failed, hidden);
+  failed = failed(:);
 
   execute (db, "INSERT INTO search (search) VALUES ('optimize')");
   execute (db, 'VACUUM');
@@ -218,5 +227,21 @@ endfunction
 %!   remove (folder);
 %! end_unwind_protect
 
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! ## A report that is hidden from visitors waits, but has not failed
+%! pkg load sqlite
+%! db = create_db (':memory:');
+%! folder = fetched_sample ();
+%! unwind_protect
+%!   put (folder, 'failed.tsv', "8\tPermission Denied\n9\tstatus 503\n");
+%!   [stored, failed, hidden] = store_run (db, folder, '');
+%!   assert_equal (stored, 69085);
+%!   assert_equal (failed, 9);
+%!   assert_equal (hidden, 8);
+%!   assert_equal ({waiting(db).reason}{1}(:), ...
+%!                 {'Permission Denied'; 'status 503'});
+%! unwind_protect_cleanup
+%!   remove (folder);
+%! end_unwind_protect
 %!error <store_run: invalid number of input arguments.> store_run (1)
 %!error <store_run: no folder 'bugs' in FOLDER.> store_run (1, 'nowhere', '')

@@ -94,10 +94,15 @@ function txt = show_bug (db, bug)
     endif
   endfor
 
-  D = query (db, sprintf (["SELECT depends_on FROM dependencies ", ...
+  D = query (db, sprintf (["SELECT tracker, depends_on FROM dependencies ", ...
                            "WHERE bug = %d"], bug));
   if (! isempty (D))
-    out{end+1} = sprintf ("\nDepends on%s", sprintf (" #%d", D.depends_on));
+    items = cell (1, numel (D));
+    for ii = 1:numel (D)
+      items{ii} = sprintf ("%s #%d", D(ii).tracker, D(ii).depends_on);
+    endfor
+    items = strrep (items, 'bugs #', 'bug #');
+    out{end+1} = sprintf ("\nDepends on %s", strjoin (items, ', '));
   endif
 
   H = query (db, sprintf (["SELECT * FROM history WHERE bug = %d ", ...
@@ -137,6 +142,18 @@ endfunction
 %! assert_equal (txt{end-1}, ['    2026-12-18  pr0m1th3as  Attached File: ', ...
 %!                            '- -> Added classdef_logical.patch, #59382']);
 %! fail ('show_bug (db, 1)', 'show_bug: bug #1 is not in the database.');
+%!testif ; ! isempty (pkg ("list", "sqlite"))
+%! pkg load sqlite
+%! folder = fileparts (which ('show_bug'));
+%! db = create_db (':memory:');
+%! S = parse_bug (fileread (fullfile (folder, 'fixtures', 'bug69085.html')));
+%! S.dependencies = struct ('tracker', {'bugs', 'patch'}, ...
+%!                          'depends_on', {44823, 10541});
+%! store_bug (db, S, '2026-12-24 09:26:09', ...
+%!            fullfile (folder, 'fixtures', 'files'));
+%! txt = strsplit (show_bug (db, 69085), "\n");
+%! assert_equal (any (strcmp (txt, 'Depends on bug #44823, patch #10541')), ...
+%!               true);
 %!testif ; ! isempty (pkg ("list", "sqlite"))
 %! pkg load sqlite
 %! folder = fileparts (which ('show_bug'));

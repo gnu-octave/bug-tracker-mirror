@@ -64,8 +64,10 @@ CREATE TABLE history (
 
 CREATE TABLE dependencies (
   bug        INTEGER NOT NULL REFERENCES bugs (bug),
+  tracker    TEXT NOT NULL,         -- of the other item: bugs, patch, task or
+                                    -- support, as in its address
   depends_on INTEGER NOT NULL,
-  PRIMARY KEY (bug, depends_on)
+  PRIMARY KEY (bug, tracker, depends_on)
 );
 
 -- The reports still to be fetched, because they are new or have changed.

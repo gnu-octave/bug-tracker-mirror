@@ -34,6 +34,18 @@ endfunction
 
 if (exist ('run/bugs.db', 'file'))
   db = sqlite ('run/bugs.db');
+  ## Convert a database from before dependencies had the column "tracker"
+  if (isempty (fetch (db, ["SELECT name FROM pragma_table_info ", ...
+                           "('dependencies') WHERE name = 'tracker'"])))
+    sql = regexprep (fileread ('schema.sql'), '--[^\n]*', '');
+    sql = regexp (sql, 'CREATE TABLE dependencies [^;]*', 'match', 'once');
+    execute (db, 'CREATE TEMP TABLE old AS SELECT * FROM dependencies');
+    execute (db, 'DROP TABLE dependencies');
+    execute (db, sql);
+    execute (db, ["INSERT INTO dependencies (bug, tracker, depends_on) ", ...
+                  "SELECT bug, 'bugs', depends_on FROM old"]);
+    execute (db, 'DROP TABLE old');
+  endif
 else
   db = create_db ('run/bugs.db');
 endif

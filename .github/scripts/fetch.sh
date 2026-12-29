@@ -32,7 +32,8 @@
 ## its name, which comes from whoever uploaded it.  It stops at the third
 ## failure in a row, or when FETCH_MINUTES have passed, and exits 1 if anything
 ## failed.  Status 404 does not count towards the three, since the server that
-## sends it is answering.
+## sends it is answering.  A report that Savannah hides from visitors, such as
+## one flagged as spam, is no failure at all, and is only listed.
 ##
 ## Only what arrived whole is saved in these places.  Anything else goes to
 ## OUTDIR/failed, to be read.  OUTDIR/fetched.tsv lists every request, and
@@ -60,6 +61,7 @@ failed=0
 in_a_row=0
 status=""
 reason=""
+denied="Permission Denied"
 
 ## fetch KIND NUMBER FILE URL [PATTERN]
 ## Save URL as FILE.  Succeeds if it arrived whole, with status 200 and PATTERN
@@ -94,7 +96,17 @@ fetch ()
   elif [ "$status" != 200 ]
   then
     reason="status $status"
-    [ "$status" != 404 ] || in_a_row=0
+    ## Only Savannah's own page, not that of a server that blocks us
+    if [ "$status" = 403 ] \
+       && grep -qF '<title>GNU Octave - Bugs: Exiting with Error' "$part" \
+       && grep -qF "$denied" "$part"
+    then
+      reason="$denied"
+    fi
+    if [ "$status" = 404 ] || [ "$reason" = "$denied" ]
+    then
+      in_a_row=0
+    fi
   else
     reason="not the expected page"
   fi
@@ -173,7 +185,13 @@ fetch_reports ()
     if ! fetch bug "$bug" "$page" "$savannah/bugs/?$bug" \
                "<title>GNU Octave - Bugs: bug #$bug"
     then
-      fail bug "$bug" "$reason"
+      if [ "$reason" = "$denied" ]
+      then
+        echo "- bug $bug: hidden from visitors" >> "$summary"
+        printf '%s\t%s\n' "$bug" "$reason" >> "$out/failed.tsv"
+      else
+        fail bug "$bug" "$reason"
+      fi
       continue
     fi
     bugs=$((bugs + 1))

@@ -21,12 +21,21 @@ pkg load sqlite
 addpath (pwd ());
 
 db = sqlite ('run/bugs.db');
-[stored, failed] = store_run (db, 'run', fileread ('skipped.txt'));
+[stored, failed, hidden] = store_run (db, 'run', fileread ('skipped.txt'));
 close (db);
-printf ("%d reports stored, %d failed.\n", numel (stored), numel (failed));
+printf ("%d reports stored, %d failed, %d hidden from visitors.\n", ...
+        numel (stored), numel (failed), numel (hidden));
 
 if (! isempty (failed))
   fid = fopen ('run/trouble', 'a');
   fprintf (fid, "- Report not stored: bug #%d\n", failed);
+  fclose (fid);
+endif
+
+## Savannah may have stopped showing reports to visitors altogether
+if (isempty (stored) && ! isempty (hidden))
+  fid = fopen ('run/trouble', 'a');
+  fprintf (fid, "- No report stored, and %d hidden from visitors.\n", ...
+           numel (hidden));
   fclose (fid);
 endif
