@@ -33,7 +33,9 @@
 ## failure in a row, or when FETCH_MINUTES have passed, and exits 1 if anything
 ## failed.  Status 404 does not count towards the three, since the server that
 ## sends it is answering.  A report that Savannah hides from visitors, such as
-## one flagged as spam, is no failure at all, and is only listed.
+## one flagged as spam, is no failure at all, and is only listed.  Status 502,
+## 503 or 504 is a failure only if it comes again after a minute, and once more
+## five minutes later.
 ##
 ## Only what arrived whole is saved in these places.  Anything else goes to
 ## OUTDIR/failed, to be read.  OUTDIR/fetched.tsv lists every request, and
@@ -53,6 +55,7 @@ savannah="${SAVANNAH_URL:-https://savannah.gnu.org}"
 lists="${LISTS_URL:-https://lists.gnu.org}"
 savannah_delay="${SAVANNAH_DELAY:-5}"
 lists_delay="${LISTS_DELAY:-10}"
+savannah_pauses="${SAVANNAH_PAUSES:-60 300}"
 minutes="${FETCH_MINUTES:-270}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 agent="bug-tracker-mirror (+https://github.com/gnu-octave/bug-tracker-mirror)"
@@ -62,22 +65,32 @@ in_a_row=0
 status=""
 reason=""
 denied="Permission Denied"
+pauses=()
 
 ## fetch KIND NUMBER FILE URL [PATTERN]
 ## Save URL as FILE.  Succeeds if it arrived whole, with status 200 and PATTERN
-## in the contents.  Otherwise "reason" says what went wrong.
+## in the contents.  Otherwise "reason" says what went wrong.  While the server
+## is in trouble, try again after each of the seconds in "pauses".
 fetch ()
 {
-  local info type size code part="$out/failed/$1-$2"
-  sleep "$delay"
-  info="$(curl --silent --show-error --location --max-redirs 5 \
-               --max-time 300 --user-agent "$agent" --output "$part" \
-               --write-out '%{http_code}|%{content_type}|%{size_download}' \
-               "$4")"
-  code=$?
-  IFS='|' read -r status type size <<< "$info"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u '+%F %T')" "$1" "$2" \
-         "$status" "$code" "${type:--}" "$size" "$4" >> "$out/fetched.tsv"
+  local info type size code pause part="$out/failed/$1-$2"
+  for pause in "$delay" "${pauses[@]}"
+  do
+    sleep "$pause"
+    ## curl writes no file for an empty one, which would leave the error page
+    ## of the attempt before in its place
+    rm -f -- "$part"
+    info="$(curl --silent --show-error --location --max-redirs 5 \
+                 --max-time 300 --user-agent "$agent" --output "$part" \
+                 --write-out '%{http_code}|%{content_type}|%{size_download}' \
+                 "$4")"
+    code=$?
+    IFS='|' read -r status type size <<< "$info"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u '+%F %T')" "$1" \
+           "$2" "$status" "$code" "${type:--}" "$size" "$4" \
+           >> "$out/fetched.tsv"
+    [[ "$status" = 50[234] ]] || break
+  done
 
   if [ "$code" -eq 0 ] && [ "$status" = 200 ] \
      && { [ -z "${5:-}" ] || grep -qE -- "$5" "$part"; }
@@ -165,6 +178,7 @@ fetch_reports ()
     [ -z "$number" ] || held["$number"]=1
   done < "$2"
   delay="$savannah_delay"
+  read -ra pauses <<< "$savannah_pauses"
 
   ## Read the lists on descriptors 3 and 4, out of curl's reach
   while read -r -u 3 bug
